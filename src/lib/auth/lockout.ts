@@ -20,6 +20,13 @@ export const DEFAULT_LOCKOUT_POLICY: LockoutPolicy = {
   backoffMinutes: [15, 30, 60, 120],
 };
 
+/**
+ * Failures older than this no longer count: the consecutive-failure counter
+ * resets once the account has been quiet for the window, so escalation does
+ * not persist forever against an account that is merely being poked.
+ */
+export const FAILED_ATTEMPT_DECAY_MINUTES = 24 * 60;
+
 export interface LockState {
   failedLoginCount: number;
   lockedUntil: Date | null;

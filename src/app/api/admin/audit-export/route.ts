@@ -1,13 +1,12 @@
 import { ApiError } from "@/lib/api/errors";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { requireInstanceAdminSession } from "@/lib/auth/context";
 import { requestIp } from "@/lib/auth/request";
 import { prisma } from "@/lib/db/prisma";
 
 export async function GET(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    const session = await requireInstanceAdminSession();
     const events = await prisma.auditEvent.findMany({
       orderBy: { createdAt: "desc" },
       take: 50_000,
@@ -46,6 +45,12 @@ export async function GET(request: Request) {
   }
 }
 
+/**
+ * Quotes a CSV cell. A value starting with a spreadsheet formula trigger is
+ * prefixed with an apostrophe so that opening the export in Excel or
+ * LibreOffice never evaluates audit data as a formula.
+ */
 function csvCell(value: string) {
-  return `"${value.replaceAll('"', '""')}"`;
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${neutralized.replaceAll('"', '""')}"`;
 }

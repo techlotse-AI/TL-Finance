@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api/errors";
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { requireInstanceAdminSession } from "@/lib/auth/context";
 import { requestIp } from "@/lib/auth/request";
 import { prisma } from "@/lib/db/prisma";
 import { adminHouseholdMemberRemoveSchema, adminHouseholdMemberSchema } from "@/lib/platform/schemas";
@@ -9,8 +9,7 @@ import { adminHouseholdMemberRemoveSchema, adminHouseholdMemberSchema } from "@/
 /** Assign (or re-activate) a user's membership in any household. Instance admin only. */
 export async function POST(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    const session = await requireInstanceAdminSession({ recentAuthentication: true });
     const input = await readJson(request, adminHouseholdMemberSchema);
     const role = input.role.toUpperCase() as "ADMIN" | "MEMBER";
 
@@ -56,8 +55,7 @@ export async function POST(request: Request) {
 /** Remove (deactivate) a user's membership in any household. Instance admin only. */
 export async function DELETE(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    const session = await requireInstanceAdminSession({ recentAuthentication: true });
     const input = await readJson(request, adminHouseholdMemberRemoveSchema);
 
     const removed = await prisma.$transaction(async (transaction) => {

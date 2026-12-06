@@ -157,6 +157,7 @@ model User {
   updatedAt             DateTime                 @updatedAt
   sessions              Session[]
   householdMemberships  HouseholdMember[]
+  sentInvitations       HouseholdInvitation[]
   emailVerification     EmailVerificationToken[]
   passwordReset         PasswordResetToken[]
   auditEvents            AuditEvent[]
@@ -235,6 +236,7 @@ model Household {
   createdAt         DateTime                 @default(now())
   updatedAt         DateTime                 @updatedAt
   members           HouseholdMember[]
+  invitations       HouseholdInvitation[]
   activeSessions    Session[]
   entitlement       TierEntitlement?
   auditEvents       AuditEvent[]
@@ -272,6 +274,26 @@ model HouseholdMember {
 
   @@unique([householdId, userId])
   @@index([userId, active])
+}
+
+/// A pending offer of household membership, addressed to an email address.
+/// Nobody becomes a member without accepting: the row is turned into a
+/// HouseholdMember only by the invited user (whose verified account email
+/// matches), and it is keyed by email rather than user id so that creating
+/// one never reveals whether the address has an account.
+model HouseholdInvitation {
+  id          String        @id @default(cuid())
+  householdId String
+  email       String
+  role        HouseholdRole @default(MEMBER)
+  invitedById String
+  expiresAt   DateTime
+  createdAt   DateTime      @default(now())
+  household   Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  invitedBy   User          @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, email])
+  @@index([email, expiresAt])
 }
 
 model EmailVerificationToken {

@@ -5,7 +5,8 @@ import { readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { DEVICE_COOKIE_NAME, deviceCookieOptions } from "@/lib/auth/devices";
 import { establishSession } from "@/lib/auth/establish-session";
-import { isLocked, lockoutPolicyFromEnv, registerFailedAttempt } from "@/lib/auth/lockout";
+import { isLocked } from "@/lib/auth/lockout";
+import { isKnownDeviceForUser, recordFailedAttempt } from "@/lib/auth/lockout-store";
 import { enforceRateLimit } from "@/lib/auth/rate-limit";
 import { hashRecoveryCode, looksLikeRecoveryCode } from "@/lib/auth/recovery-codes";
 import { requestIp } from "@/lib/auth/request";
@@ -28,6 +29,8 @@ export async function POST(request: Request) {
     await enforceRateLimit(`totp:${ipAddress ?? "unknown"}`, 10, 15 * 60 * 1000);
     const input = await readJson(request, totpChallengeSchema);
     const now = new Date();
+    const cookieStore = await cookies();
+    const deviceToken = cookieStore.get(DEVICE_COOKIE_NAME)?.value ?? null;
 
     const challenge = await prisma.totpChallenge.findUnique({
       where: { tokenHash: hashOneTimeToken(input.challenge) },
@@ -57,7 +60,11 @@ export async function POST(request: Request) {
     const user = challenge.user;
     if (!user.active || !user.totpActivatedAt || !user.totpSecretCiphertext) throw expired;
 
-    if (isLocked(user, now)) {
+    // Per-account budget on top of the IP limit: rotating addresses does not
+    // buy more guesses against one account's second factor.
+    await enforceRateLimit(`totp-account:${user.id}`, 10, 15 * 60 * 1000, user.id);
+
+    if (isLocked(user, now) && !(await isKnownDeviceForUser(user.id, deviceToken))) {
       await writeAuditEvent(prisma, {
         userId: user.id,
         action: "auth.signin.locked",
@@ -77,7 +84,7 @@ export async function POST(request: Request) {
       });
       if (recovery && !recovery.usedAt) recoveryCodeId = recovery.id;
     } else {
-      matchedStep = verifyTotp(decryptSecret(user.totpSecretCiphertext), input.code, {
+      matchedStep = verifyTotp(decryptSecret(user.totpSecretCiphertext, user.id), input.code, {
         now: Math.floor(now.getTime() / 1000),
         notBeforeStep: user.totpLastUsedStep,
       });
@@ -85,54 +92,41 @@ export async function POST(request: Request) {
 
     if (recoveryCodeId === null && matchedStep === null) {
       // Wrong second factor: escalate the same lockout as a wrong password.
-      const next = registerFailedAttempt(user.failedLoginCount, now, lockoutPolicyFromEnv());
-      await prisma.$transaction(async (transaction) => {
-        await transaction.user.update({
-          where: { id: user.id },
-          data: {
-            failedLoginCount: next.failedLoginCount,
-            lockedUntil: next.lockedUntil,
-            lastFailedLoginAt: now,
-          },
-        });
-        await writeAuditEvent(transaction, {
-          userId: user.id,
-          action: "auth.totp.failed",
-          resourceType: "User",
-          resourceId: user.id,
-          metadata: { failedLoginCount: next.failedLoginCount },
-          ipAddress,
-        });
-        if (next.newlyLocked) {
-          await writeAuditEvent(transaction, {
-            userId: user.id,
-            action: "auth.account.locked",
-            resourceType: "User",
-            resourceId: user.id,
-            metadata: { lockedUntil: next.lockedUntil?.toISOString() ?? null },
-            ipAddress,
-          });
-        }
+      await recordFailedAttempt({
+        userId: user.id,
+        now,
+        ipAddress,
+        action: "auth.totp.failed",
+        resourceType: "User",
       });
       throw new ApiError(401, "totp_code_invalid", "That code is not valid.");
     }
 
+    // Every single-use value is claimed with a conditional write, so two
+    // concurrent requests cannot both spend the same challenge, TOTP step or
+    // recovery code: the loser matches zero rows and the transaction aborts.
     await prisma.$transaction(async (transaction) => {
-      await transaction.totpChallenge.update({
-        where: { id: challenge.id },
+      const claimed = await transaction.totpChallenge.updateMany({
+        where: { id: challenge.id, consumedAt: null },
         data: { consumedAt: now },
       });
+      if (claimed.count !== 1) throw expired;
       if (matchedStep !== null) {
-        await transaction.user.update({
-          where: { id: user.id },
+        const stepped = await transaction.user.updateMany({
+          where: {
+            id: user.id,
+            OR: [{ totpLastUsedStep: null }, { totpLastUsedStep: { lt: matchedStep } }],
+          },
           data: { totpLastUsedStep: matchedStep },
         });
+        if (stepped.count !== 1) throw new ApiError(401, "totp_code_invalid", "That code is not valid.");
       }
       if (recoveryCodeId !== null) {
-        await transaction.totpRecoveryCode.update({
-          where: { id: recoveryCodeId },
+        const spent = await transaction.totpRecoveryCode.updateMany({
+          where: { id: recoveryCodeId, usedAt: null },
           data: { usedAt: now },
         });
+        if (spent.count !== 1) throw new ApiError(401, "totp_code_invalid", "That code is not valid.");
         await writeAuditEvent(transaction, {
           userId: user.id,
           action: "auth.totp.recovery_used",
@@ -143,11 +137,10 @@ export async function POST(request: Request) {
       }
     });
 
-    const cookieStore = await cookies();
     const { sessionToken, device } = await establishSession({
       user,
       ipAddress,
-      deviceToken: cookieStore.get(DEVICE_COOKIE_NAME)?.value ?? null,
+      deviceToken,
       userAgent: request.headers.get("user-agent"),
       totpUsed: true,
     });

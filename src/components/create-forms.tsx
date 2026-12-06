@@ -341,9 +341,10 @@ export function CategoryCreateForm({ groups }: { groups: Array<{ id: string; nam
 }
 
 export function MemberAddForm() {
-  return <ApiCreateForm endpoint="/api/members" title="Add existing user" buildBody={(d) => ({
+  return <ApiCreateForm endpoint="/api/members" title="Invite a member" buildBody={(d) => ({
     email: d.get("email"), role: d.get("role"),
   })}>
+    <p className="text-sm text-subdued">The person joins only after accepting the invitation from their own TL Finance account (Settings, or the setup page after sign-up). Inviting an admin requires the owner.</p>
     <input className={input} name="email" placeholder="member@example.com" required type="email" />
     <select className={input} name="role"><option value="member">member</option><option value="admin">admin</option></select>
   </ApiCreateForm>;

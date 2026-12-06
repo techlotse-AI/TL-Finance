@@ -10,21 +10,20 @@
 |---|---|
 | Product | Docker-first, privacy-focused household finance app (Budget / Analyze / Optimize) |
 | Repo | `techlotse-AI/TL-Finance` |
-| Released version | v0.9.5 (2026-09-21, tag on `9d90006`; images published, Trivy clean). Unreleased on `main`: the workflow_dispatch release job (PR #151, open) |
+| Released version | v0.9.5 (2026-09-21, tag on `9d90006`). **v0.9.6 prepared** (2026-12-06): security hardening, dependency refresh, household invitations, plus the sprint 1 work, the release workflow and the de-risk glide path, in one PR awaiting owner review |
 | Deployment | Production-ready self-host: versioned, vulnerability-gated Docker Hub images; public-auth, rate limiting, scheduled backups, runbooks |
 | Target | **1.0.0 public self-host release on 2026-10-28**, six weekly sprints, one PR and one tag per sprint |
 | Tracking owner | Ruan |
 
 ## Next task
 
-**Sprint 1 delivered, awaiting review/merge.** Paid plans removed from the
-surface (every household resolves to Optimize); real-terms toggle shipped
-for Pillar 3a and retirement readiness. Owner: approve and merge PR #151
-(release workflow, still open) and the sprint 1 PR from GrAv3n-Code, then
-release v0.10.0 via the CI workflow once #151 is in. Owner test: E2E
-checklist §4 (every Optimize tab open on a fresh household; the inflation
-field on Pillar 3a and Retirement changes their real-terms figures
-consistently).
+**v0.9.6 awaiting review/merge.** One PR carries the security-audit fixes,
+the dependency refresh, household invitations, sprint 1 (paid plans off the
+surface, real-terms toggle), the `workflow_dispatch` release job and the
+de-risk glide path (#70). Owner: approve and merge it, then release v0.9.6
+from the Actions UI (CI workflow, "Run workflow" on `main`, version `0.9.6`).
+Redeploy with the new required settings listed in the CHANGELOG 0.9.6 note.
+The sprint tags after this keep their roadmap numbers (v0.10.0 onward).
 
 ## Due date
 
@@ -44,6 +43,11 @@ consistently).
 
 ## Status log
 
+- 2026-12-06 — **v0.9.6 prepared.** Security audit findings fixed (startup
+  secret validation, invitation-based membership, proxy-aware client IP,
+  atomic token and two-factor claims, encrypted platform backups, nonce CSP,
+  request and import limits), all dependencies current with a clean audit,
+  PR #151 and draft PR #124 folded in, the open Dependabot PRs superseded.
 - 2026-09-22 — **v0.9.5 released** (tag on `9d90006`, images published,
   Trivy clean). **Sprint 1 delivered**: paid plans removed from the surface
   (locked-tier pages, upgrade badges, admin tier-assignment UI gone;

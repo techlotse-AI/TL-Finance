@@ -4,7 +4,9 @@ import { writeAuditEvent } from "@/lib/audit/write";
 import { requireAuthenticatedSession } from "@/lib/auth/context";
 import { verifyPassword } from "@/lib/auth/password";
 import { hashRecoveryCode, looksLikeRecoveryCode } from "@/lib/auth/recovery-codes";
+import { enforceRateLimit } from "@/lib/auth/rate-limit";
 import { requestIp } from "@/lib/auth/request";
+import { revokeOtherSessions } from "@/lib/auth/sessions";
 import { decryptSecret } from "@/lib/auth/secret-cipher";
 import { totpDisableSchema } from "@/lib/auth/schemas";
 import { verifyTotp } from "@/lib/auth/totp";
@@ -20,7 +22,20 @@ export async function POST(request: Request) {
   try {
     const session = await requireAuthenticatedSession();
     const input = await readJson(request, totpDisableSchema);
+    // Without a budget this route is an unlimited password and code oracle for
+    // anyone holding a session cookie.
+    await enforceRateLimit(`totp-manage:${session.userId}`, 10, 15 * 60 * 1000, session.userId);
     const now = new Date();
+    const ipAddress = requestIp(request);
+    const auditFailure = (reason: "password" | "second_factor") =>
+      writeAuditEvent(prisma, {
+        userId: session.userId,
+        action: "auth.totp.disable_failed",
+        resourceType: "User",
+        resourceId: session.userId,
+        metadata: { reason },
+        ipAddress,
+      });
 
     const user = await prisma.user.findUniqueOrThrow({
       where: { id: session.userId },
@@ -37,6 +52,7 @@ export async function POST(request: Request) {
     }
 
     if (!(await verifyPassword(input.password, user.passwordHash))) {
+      await auditFailure("password");
       throw new ApiError(401, "invalid_credentials", "Password is incorrect.");
     }
 
@@ -49,12 +65,13 @@ export async function POST(request: Request) {
       secondFactorValid = Boolean(recovery && !recovery.usedAt);
     } else {
       secondFactorValid =
-        verifyTotp(decryptSecret(user.totpSecretCiphertext), input.code, {
+        verifyTotp(decryptSecret(user.totpSecretCiphertext, user.id), input.code, {
           now: Math.floor(now.getTime() / 1000),
           notBeforeStep: user.totpLastUsedStep,
         }) !== null;
     }
     if (!secondFactorValid) {
+      await auditFailure("second_factor");
       throw new ApiError(401, "totp_code_invalid", "That code is not valid.");
     }
 
@@ -65,12 +82,13 @@ export async function POST(request: Request) {
       });
       await transaction.totpRecoveryCode.deleteMany({ where: { userId: user.id } });
       await transaction.totpChallenge.deleteMany({ where: { userId: user.id } });
+      await revokeOtherSessions(transaction, user.id, session.sessionId);
       await writeAuditEvent(transaction, {
         userId: user.id,
         action: "auth.totp.disabled",
         resourceType: "User",
         resourceId: user.id,
-        ipAddress: requestIp(request),
+        ipAddress,
       });
     });
 

@@ -4,8 +4,9 @@ Implemented endpoints:
 
 | Method | Route | Behavior |
 | --- | --- | --- |
-| `GET` | `/api/health` | Returns a non-sensitive application health result |
-| `POST` | `/api/auth/signup` | Validates credentials, hashes the password, creates a revocable session, and audits the event |
+| `GET` | `/api/health` | Returns `{ status }` only (no version) |
+| `POST` | `/api/auth/signup` | Validates credentials, hashes the password, and audits the event. With email verification required it answers `201 { verificationRequired: true }` identically for new and existing addresses; otherwise it creates a revocable session |
+| `POST` | `/api/auth/totp/enroll`, `/api/auth/totp/activate`, `/api/auth/totp/disable`, `/api/auth/totp/challenge` | Two-factor management and sign-in challenge. Enrolment requires the current password; all are rate-limited; state changes revoke other sessions |
 | `POST` | `/api/auth/signin` | Verifies credentials, creates a revocable session, and audits the event |
 | `POST` | `/api/auth/signout` | Revokes the current session and audits the event |
 | `POST` | `/api/auth/verify-email/request`, `/api/auth/verify-email/complete` | Issues and consumes hashed email-verification tokens |
@@ -14,7 +15,9 @@ Implemented endpoints:
 | `GET, POST` | `/api/household`, `/api/household/active` | Lists, creates, and selects accessible households |
 | `GET, POST, PATCH, DELETE` | `/api/category-groups/*`, `/api/categories/*`, `/api/accounts/*`, `/api/account-pockets/*`, `/api/income-sources/*`, `/api/planned-transfers/*`, `/api/budget-items/*` | Household-scoped Budget resources; account deletion blocks active planned-flow references and preserves Analyze history |
 | `GET` | `/api/budget/monthly-summary`, `/api/budget/money-flow` | Persisted normalized plan and graph |
-| `GET, POST` | `/api/members/*`, `/api/admin/tiers`, `/api/exchange-rates` | Membership, manual entitlement, and reporting-rate administration |
+| `GET, POST` | `/api/members/*`, `/api/admin/tiers`, `/api/exchange-rates` | Membership, manual entitlement, and reporting-rate administration. `POST /api/members` creates an invitation rather than a membership |
+| `GET`, `DELETE` | `/api/members/invitations`, `/api/members/invitations/{id}` | Household-admin list and revoke of pending invitations |
+| `GET`, `POST` | `/api/household/invitations`, `/api/household/invitations/{id}` | The signed-in user's invitation inbox; `POST { action: "accept" \| "decline" }` (accept requires a verified email) |
 | `POST` | `/api/exchange-rates/refresh` | Household-admin refresh of free Frankfurter institutional reference rates |
 | `GET, POST` | `/api/household/export`, `/api/household/import` | Validated household portability |
 | `GET, POST` | `/api/user/backup/export`, `/api/user/backup/import` | Authenticated multi-household user Budget backup portability |
@@ -52,3 +55,9 @@ Implemented endpoints:
 | `POST` | `/api/optimize/wealth/projection` | Non-persistent real-terms wealth projection with a contribution schedule (steps, annual lump sums, one-time injections), optional de-risk glide path, and lever-vs-baseline comparison |
 | `POST` | `/api/optimize/wealth/drawdown` | Non-persistent retirement drawdown: fixed-horizon annuity, endowment, and fixed-expense depletion modes with yearly balance curves, plus an optional de-risk glide path that switches annuity math to month-by-month simulation |
 | `GET, POST` | `/api/optimize/wealth/plans`, `PUT, DELETE /api/optimize/wealth/plans/{id}` | Persisted wealth-plan configurations (shared JSON config, `wealthPlanConfigSchema` v1, including an optional descriptive `purpose` and optional de-risk glide path) driving the projection and drawdown views |
+
+Conventions: unsafe methods require a trusted `Origin`; JSON bodies over the
+route's limit (256 KB by default) return `413 payload_too_large`; `/api/*`
+responses are `Cache-Control: no-store`. Instance-admin routes that change
+state additionally require a sign-in within the last 15 minutes
+(`403 reauthentication_required`).

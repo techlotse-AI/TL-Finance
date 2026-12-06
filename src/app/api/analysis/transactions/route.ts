@@ -15,8 +15,8 @@ export async function GET(request: Request) {
     const context = await requireAuthenticatedContext("analysis.read");
     const url = new URL(request.url);
     const state = url.searchParams.get("state") ?? "review";
-    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? "100"), 1), 200);
-    const offset = Math.max(Number(url.searchParams.get("offset") ?? "0"), 0);
+    const limit = boundedInteger(url.searchParams.get("limit"), 100, 1, 200);
+    const offset = boundedInteger(url.searchParams.get("offset"), 0, 0, 1_000_000);
     const pocketId = url.searchParams.get("pocketId");
 
     const where: Prisma.ActualTransactionWhereInput = {
@@ -56,4 +56,11 @@ export async function GET(request: Request) {
   } catch (error) {
     return routeError(error);
   }
+}
+
+/** Parses a numeric query parameter, falling back to the default for anything that is not a whole number. */
+function boundedInteger(raw: string | null, fallback: number, minimum: number, maximum: number): number {
+  const parsed = raw === null ? fallback : Number(raw);
+  if (!Number.isInteger(parsed)) return fallback;
+  return Math.min(Math.max(parsed, minimum), maximum);
 }

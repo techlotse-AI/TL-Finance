@@ -2,11 +2,13 @@ import { cookies } from "next/headers";
 
 import { apiErrorResponse, ApiError } from "@/lib/api/errors";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { DEVICE_COOKIE_NAME, deviceCookieOptions } from "@/lib/auth/devices";
+import { parseJsonBody } from "@/lib/api/route";
+import { DEVICE_COOKIE_NAME, deviceCookieOptions, hashDeviceToken } from "@/lib/auth/devices";
 import { establishSession } from "@/lib/auth/establish-session";
-import { isLocked, lockoutPolicyFromEnv, registerFailedAttempt } from "@/lib/auth/lockout";
+import { isLocked } from "@/lib/auth/lockout";
+import { isKnownDeviceForUser, recordFailedAttempt } from "@/lib/auth/lockout-store";
 import { assertTrustedOrigin } from "@/lib/auth/origin";
-import { verifyPassword } from "@/lib/auth/password";
+import { verifyPasswordConstantWork } from "@/lib/auth/password";
 import { enforceRateLimit } from "@/lib/auth/rate-limit";
 import { requestIp } from "@/lib/auth/request";
 import { signInSchema } from "@/lib/auth/schemas";
@@ -25,7 +27,9 @@ export async function POST(request: Request) {
     assertTrustedOrigin(request);
     const ipAddress = requestIp(request);
     await enforceRateLimit(`signin:${ipAddress ?? "unknown"}`, 10, 15 * 60 * 1000);
-    const input = signInSchema.parse(await request.json());
+    const input = await parseJsonBody(request, signInSchema);
+    const cookieStore = await cookies();
+    const deviceToken = cookieStore.get(DEVICE_COOKIE_NAME)?.value ?? null;
     const user = await prisma.user.findUnique({
       where: { email: input.email },
       select: {
@@ -42,50 +46,42 @@ export async function POST(request: Request) {
     });
     const now = new Date();
 
-    // Locked account: never check the password; audit and return the generic error.
+    // Locked account: never check the real password; audit and return the
+    // generic error. The exception is a browser that has signed in to this
+    // account before — a lock caused by someone else's guesses must not shut
+    // the owner out — and that path has its own per-device budget.
     if (user?.active && isLocked(user, now)) {
-      await writeAuditEvent(prisma, {
-        userId: user.id,
-        action: "auth.signin.locked",
-        resourceType: "Session",
-        ipAddress,
-      });
-      throw invalidCredentials();
+      const knownDevice = await isKnownDeviceForUser(user.id, deviceToken);
+      if (!knownDevice) {
+        await writeAuditEvent(prisma, {
+          userId: user.id,
+          action: "auth.signin.locked",
+          resourceType: "Session",
+          ipAddress,
+        });
+        // Same bcrypt work as a real attempt, so a lock is not visible in timing.
+        await verifyPasswordConstantWork(input.password, null);
+        throw invalidCredentials();
+      }
+      await enforceRateLimit(`signin-device:${hashDeviceToken(deviceToken as string)}`, 10, 15 * 60 * 1000, user.id);
     }
 
-    const passwordValid = user ? await verifyPassword(input.password, user.passwordHash) : false;
+    // Unknown and deactivated accounts burn the same bcrypt work as a real one.
+    const passwordValid = await verifyPasswordConstantWork(
+      input.password,
+      user?.active ? user.passwordHash : null,
+    );
 
     if (!user?.active || !passwordValid) {
       // Track failed attempts only for an existing active account so the lockout
       // cannot be used to probe which emails exist.
       if (user?.active) {
-        const next = registerFailedAttempt(user.failedLoginCount, now, lockoutPolicyFromEnv());
-        await prisma.$transaction(async (transaction) => {
-          await transaction.user.update({
-            where: { id: user.id },
-            data: {
-              failedLoginCount: next.failedLoginCount,
-              lockedUntil: next.lockedUntil,
-              lastFailedLoginAt: now,
-            },
-          });
-          await writeAuditEvent(transaction, {
-            userId: user.id,
-            action: "auth.signin.failed",
-            resourceType: "Session",
-            metadata: { failedLoginCount: next.failedLoginCount },
-            ipAddress,
-          });
-          if (next.newlyLocked) {
-            await writeAuditEvent(transaction, {
-              userId: user.id,
-              action: "auth.account.locked",
-              resourceType: "User",
-              resourceId: user.id,
-              metadata: { lockedUntil: next.lockedUntil?.toISOString() ?? null },
-              ipAddress,
-            });
-          }
+        await recordFailedAttempt({
+          userId: user.id,
+          now,
+          ipAddress,
+          action: "auth.signin.failed",
+          resourceType: "Session",
         });
       }
       throw invalidCredentials();
@@ -101,6 +97,8 @@ export async function POST(request: Request) {
     // here — only a fully completed sign-in clears it.
     if (user.totpActivatedAt) {
       const challengeToken = createOneTimeToken();
+      // One live challenge per account: a new password step retires older ones.
+      await prisma.totpChallenge.deleteMany({ where: { userId: user.id } });
       await prisma.totpChallenge.create({
         data: {
           userId: user.id,
@@ -111,11 +109,10 @@ export async function POST(request: Request) {
       return Response.json({ totpRequired: true, challenge: challengeToken });
     }
 
-    const cookieStore = await cookies();
     const { sessionToken, device } = await establishSession({
       user,
       ipAddress,
-      deviceToken: cookieStore.get(DEVICE_COOKIE_NAME)?.value ?? null,
+      deviceToken,
       userAgent: request.headers.get("user-agent"),
       totpUsed: false,
     });

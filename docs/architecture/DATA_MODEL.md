@@ -85,3 +85,13 @@ password reset and an administrator unlock also clear them. Migration:
 ## Account spending flag (v0.8.7)
 
 `Account.spending` (boolean, default false) marks a shared "spending"/"daily" account so the money-flow graph groups and vertically aligns those accounts (Issue #30). Additive migration `20260626000000_v0_8_7_account_spending`.
+
+## Household invitations (v0.9.6)
+
+`HouseholdInvitation` records a pending invitation of an email address to a
+household with a role, an inviter and an expiry, unique per household and
+email. It holds pending invitations only: accepting creates the
+`HouseholdMember` row and deletes the invitation, and declining or revoking
+deletes it. Acceptance requires a verified email. Rows carry `householdId`
+and are written through audited routes. Migration: `20261206000000_v0_9_6_household_invitations`
+(additive).

@@ -9,12 +9,17 @@ import { requestIp } from "@/lib/auth/request";
 import { requireOwnedPocket } from "@/lib/budget/ownership";
 import { prisma } from "@/lib/db/prisma";
 import { buildStatementRecords } from "@/lib/statements/commit";
-import { previewStatement } from "@/lib/statements/preview";
+import { previewStatement, StatementTooLargeError } from "@/lib/statements/preview";
+import { enforceRateLimit } from "@/lib/auth/rate-limit";
+
+/** JSON envelope around a base64 statement of at most MAX_STATEMENT_BYTES. */
+const STATEMENT_UPLOAD_MAX_BYTES = 9 * 1024 * 1024;
 
 export async function POST(request: Request) {
   try {
     const context = await requireAuthenticatedContext("analysis.write");
-    const input = await readJson(request, statementCommitSchema);
+    await enforceRateLimit(`statement-import:${context.userId}`, 60, 60 * 60 * 1000, context.userId);
+    const input = await readJson(request, statementCommitSchema, { maxBytes: STATEMENT_UPLOAD_MAX_BYTES });
 
     let preview;
     try {
@@ -23,7 +28,10 @@ export async function POST(request: Request) {
         content: Uint8Array.from(Buffer.from(input.contentBase64, "base64")),
         contentType: input.contentType,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof StatementTooLargeError) {
+        throw new ApiError(413, "statement_too_large", error.message);
+      }
       throw new ApiError(422, "unsupported_statement", "No production-ready parser recognized this statement.");
     }
 

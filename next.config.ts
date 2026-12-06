@@ -12,22 +12,6 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
-            key: "Content-Security-Policy",
-            value: [
-              "default-src 'self'",
-              "base-uri 'self'",
-              "connect-src 'self'",
-              "font-src 'self'",
-              "form-action 'self'",
-              "frame-ancestors 'none'",
-              "img-src 'self' data: blob:",
-              "object-src 'none'",
-              "script-src 'self' 'unsafe-inline'",
-              "style-src 'self' 'unsafe-inline'",
-              "upgrade-insecure-requests",
-            ].join("; "),
-          },
-          {
             key: "Strict-Transport-Security",
             value: "max-age=31536000; includeSubDomains",
           },
@@ -35,6 +19,15 @@ const nextConfig: NextConfig = {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), geolocation=()",
           },
+        ],
+      },
+      {
+        // Pages get a per-request nonce-based policy from `src/proxy.ts`.
+        // API responses are data, never documents: nothing may load or run.
+        source: "/api/(.*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; frame-ancestors 'none'" },
+          { key: "Cache-Control", value: "no-store" },
         ],
       },
     ];

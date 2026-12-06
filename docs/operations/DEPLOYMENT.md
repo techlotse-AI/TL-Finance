@@ -90,12 +90,31 @@ development override or development environment template on a public host.
 
 ## Required production controls
 
-Production deployments must provide strong, independent
-`AUDIT_IP_HASH_SECRET`, `RATE_LIMIT_HASH_SECRET`,
-`SCHEDULED_BACKUP_TOKEN`, and `TOTP_ENCRYPTION_KEY` values (the last encrypts
-TOTP secrets at rest; rotating it invalidates every enrolled authenticator), use TLS at the ingress, configure
-`INSTANCE_ADMIN_EMAIL` before first signup, enable email verification with
-working SMTP, and persist and back up PostgreSQL data.
+The application validates its configuration at startup and exits with a list
+of problems instead of running insecurely. Required:
+
+- `AUDIT_IP_HASH_SECRET` and `TOTP_ENCRYPTION_KEY` (the latter encrypts TOTP
+  secrets at rest and keys recovery codes; rotating it invalidates every
+  enrolled authenticator).
+- `INSTANCE_ADMIN_EMAIL`: the only account that becomes instance
+  administrator at signup.
+- `NEXT_PUBLIC_APP_URL` and `DATABASE_URL`.
+- `PLATFORM_BACKUP_ENCRYPTION_KEY` when S3 backups are configured.
+
+Optional secrets (`RATE_LIMIT_HASH_SECRET`, `SCHEDULED_BACKUP_TOKEN`) are
+checked when set. Every secret must be at least 32 characters, must not be a
+template placeholder, and must not repeat another secret's value. Generate
+each with `openssl rand -base64 48`.
+
+`TRUSTED_PROXY_HOPS` (default `1`) is the number of reverse proxies between
+the internet and the app. The client address is taken that many entries from
+the right of `X-Forwarded-For`, so the proxy must append the address it saw
+(the default behaviour of nginx `proxy_add_x_forwarded_for`, Caddy and
+Traefik). Set `0` only when the app is reached directly; rate limiting then
+falls back to per-account buckets.
+
+Also use TLS at the ingress, enable email verification with working SMTP, and
+persist and back up PostgreSQL data.
 
 Review [PUBLIC_DEPLOYMENT_CHECKLIST.md](PUBLIC_DEPLOYMENT_CHECKLIST.md),
 [SECURITY.md](SECURITY.md), and [BACKUP_RESTORE.md](BACKUP_RESTORE.md) before
@@ -157,10 +176,11 @@ notes into a dated `[x.y.z]` section on `main`, then either:
 
 ## S3-compatible platform backups
 
-Platform settings can upload an on-demand JSON snapshot to private
+Platform settings can upload an on-demand encrypted snapshot to private
 S3-compatible storage. Configure:
 
 ```text
+PLATFORM_BACKUP_ENCRYPTION_KEY
 S3_BACKUP_ENDPOINT
 S3_BACKUP_REGION
 S3_BACKUP_BUCKET
@@ -180,9 +200,13 @@ only write to the backup prefix. Server-side encryption defaults to `AES256`;
 private bucket enforces encryption independently. The bucket must enforce
 retention and lifecycle policy independently.
 
-Platform snapshots contain all users, password hashes, household financial
-data, entitlements, and audit events. They deliberately exclude live sessions,
-email-verification tokens, and password-reset tokens.
+Snapshots are gzip-compressed and sealed with AES-256-GCM under
+`PLATFORM_BACKUP_ENCRYPTION_KEY` before upload (object suffix `.json.enc`).
+Keep that key outside the bucket: without it a backup cannot be restored.
+They contain all users, password hashes, two-factor state, known devices,
+household financial data including Optimize, invitations, entitlements, and
+audit events. They deliberately exclude live sessions, pending two-factor
+challenges, email-verification tokens, and password-reset tokens.
 
 Offline destructive restore uses the version-matched migrator image. See
 [BACKUP_RESTORE.md](BACKUP_RESTORE.md).

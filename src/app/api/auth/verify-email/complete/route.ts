@@ -20,7 +20,9 @@ export async function POST(request: Request) {
     }
     await prisma.$transaction(async (transaction) => {
       await transaction.user.update({ where: { id: record.userId }, data: { emailVerifiedAt: new Date() } });
-      await transaction.emailVerificationToken.update({ where: { id: record.id }, data: { usedAt: new Date() } });
+      const claimed = await transaction.emailVerificationToken.updateMany({ where: { id: record.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (claimed.count !== 1) throw new ApiError(400, "invalid_token", "This verification link is invalid or expired.");
+      await transaction.emailVerificationToken.deleteMany({ where: { userId: record.userId, usedAt: null } });
       await writeAuditEvent(transaction, { userId: record.userId, action: "auth.email_verification.complete", resourceType: "User", resourceId: record.userId, ipAddress: requestIp(request) });
     });
     return json({ verified: true });

@@ -37,10 +37,10 @@ export function TotpSettings({ initialEnabled }: { initialEnabled: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  async function startEnrollment() {
+  async function startEnrollment(formData: FormData) {
     setPending(true);
     setMessage(null);
-    const { ok, data } = await postJson("/api/auth/totp/enroll");
+    const { ok, data } = await postJson("/api/auth/totp/enroll", { password: formData.get("password") });
     setPending(false);
     if (!ok) {
       setMessage(data?.error?.message ?? "Could not start enrollment.");
@@ -144,11 +144,18 @@ export function TotpSettings({ initialEnabled }: { initialEnabled: boolean }) {
         <div className="mt-4 space-y-3">
           <p className="text-sm text-subdued">
             Protect sign-in with a 6-digit code from an authenticator app in addition to your
-            password. You will get one-time recovery codes in case you lose the device.
+            password. You will get one-time recovery codes in case you lose the device. Turning
+            it on or off signs out your other sessions.
           </p>
-          <Button disabled={pending} onClick={startEnrollment} type="button">
-            {pending ? "Working…" : "Enable two-factor authentication"}
-          </Button>
+          <form action={startEnrollment} className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-1 text-sm text-subdued">
+              Confirm your password
+              <input autoComplete="current-password" className={inputClass} name="password" required type="password" />
+            </label>
+            <Button disabled={pending} type="submit">
+              {pending ? "Working…" : "Enable two-factor authentication"}
+            </Button>
+          </form>
         </div>
       )}
 

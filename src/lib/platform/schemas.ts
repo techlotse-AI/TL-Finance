@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { passwordSchema } from "@/lib/auth/schemas";
 import { idSchema } from "@/lib/budget/schemas";
 
 export const adminUserUpdateSchema = z.object({
@@ -36,19 +37,11 @@ export const adminHouseholdMemberRemoveSchema = z.object({
 
 // --- v0.8.5 admin password reset ---
 
-const strongPasswordSchema = z
-  .string()
-  .min(12)
-  .max(128)
-  .refine((value) => /[a-z]/.test(value), "Password requires a lowercase letter.")
-  .refine((value) => /[A-Z]/.test(value), "Password requires an uppercase letter.")
-  .refine((value) => /\d/.test(value), "Password requires a number.");
-
 export const adminPasswordResetSchema = z
   .object({
     userId: idSchema.optional(),
     allNonAdmin: z.boolean().optional(),
-    newPassword: strongPasswordSchema,
+    newPassword: passwordSchema,
   })
   .superRefine((value, context) => {
     const single = Boolean(value.userId);

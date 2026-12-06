@@ -1,6 +1,6 @@
 import { isValidAccountReference, maskAccountReference } from "@/lib/accounts/reference";
 import { money } from "@/lib/money/decimal";
-import { extractPdfText, looksLikePdf } from "@/lib/statements/pdf";
+import { extractPdfText, looksLikePdf, MAX_PDF_ROW_LENGTH, quoteRow } from "@/lib/statements/pdf";
 import { cleanText, normalizeAmount } from "@/lib/statements/parsers/shared";
 import type {
   NormalizedStatement,
@@ -41,7 +41,11 @@ import type {
 const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const STATEMENT_PERIOD = /Statement Period\s*:\s*\d{1,2} (\w+) (\d{4}) to \d{1,2} (\w+) (\d{4})/;
 const ACCOUNT_LABEL = /FNB Private Clients Current Acc\s*:\s*(\d{6,20})/;
-const OPENING_CLOSING = /Opening Balance\s*([\d,]+\.\d{2})\s?(Cr|Dr)[\s\S]*?Closing Balance\s*([\d,]+\.\d{2})\s?(Cr|Dr)/;
+// Matched as two anchored searches (closing after opening) instead of one
+// pattern with a lazy wildcard in between, which scans quadratically when a
+// document repeats "Opening Balance" without a closing row.
+const OPENING_BALANCE = /Opening Balance\s*([\d,]+\.\d{2})\s?(Cr|Dr)/;
+const CLOSING_BALANCE = /Closing Balance\s*([\d,]+\.\d{2})\s?(Cr|Dr)/;
 const TABLE_HEADER = "Accrued Bank Charges";
 const TABLE_FOOTER = "Closing Balance";
 const ROW_SPLIT = /(?<=Cr|Dr) (?=\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b)/;
@@ -87,9 +91,13 @@ export function parseFnbCurrentAccountText(text: string): FnbParsedStatement {
 
   const accountNumber = ACCOUNT_LABEL.exec(text)?.[1];
 
-  const balancesMatch = OPENING_CLOSING.exec(text);
-  const openingBalance = balancesMatch ? signedBalance(balancesMatch[1], balancesMatch[2]) : undefined;
-  const closingBalance = balancesMatch ? signedBalance(balancesMatch[3], balancesMatch[4]) : undefined;
+  const openingMatch = OPENING_BALANCE.exec(text);
+  const closingMatch = openingMatch
+    ? CLOSING_BALANCE.exec(text.slice(openingMatch.index + openingMatch[0].length))
+    : null;
+  const balancesFound = openingMatch !== null && closingMatch !== null;
+  const openingBalance = balancesFound ? signedBalance(openingMatch[1], openingMatch[2]) : undefined;
+  const closingBalance = balancesFound ? signedBalance(closingMatch[1], closingMatch[2]) : undefined;
 
   const tableStart = text.indexOf(TABLE_HEADER);
   if (tableStart === -1) {
@@ -105,9 +113,11 @@ export function parseFnbCurrentAccountText(text: string): FnbParsedStatement {
 
   segments.forEach((segment, index) => {
     const rowNumber = index + 1;
-    const match = ROW_PATTERN.exec(segment);
+    // The row pattern backtracks on long digit runs, so it only ever sees a
+    // bounded segment; a real statement row is far shorter than the cap.
+    const match = segment.length <= MAX_PDF_ROW_LENGTH ? ROW_PATTERN.exec(segment) : null;
     if (!match) {
-      warnings.push({ code: "ambiguous_row", message: `Could not read transaction row: "${segment}". Row skipped.`, rowNumber });
+      warnings.push({ code: "ambiguous_row", message: `Could not read transaction row: "${quoteRow(segment)}". Row skipped.`, rowNumber });
       return;
     }
     const [, day, monthAbbr, descriptionRaw, amountRaw, creditSuffix, balanceRaw, balanceSuffix] = match;

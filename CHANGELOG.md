@@ -9,9 +9,102 @@ The detailed historical log for v0.1–v0.8 lives in
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-06 — "Security hardening, dependency refresh & household invitations"
+
+Redeploy note: this release adds required configuration. A production start
+now refuses to boot until `TOTP_ENCRYPTION_KEY`, `AUDIT_IP_HASH_SECRET` and
+`INSTANCE_ADMIN_EMAIL` are set to real values (no template placeholders, at
+least 32 characters for secrets, no value reused between secrets), and
+`PLATFORM_BACKUP_ENCRYPTION_KEY` is set whenever S3 backups are configured.
+Set `TRUSTED_PROXY_HOPS` to the number of reverse proxies in front of the app
+(default 1, `0` for none). Platform backups written by earlier releases cannot
+be restored by this one.
+
+### Security
+
+- **Startup configuration check.** `src/instrumentation.ts` validates the
+  runtime configuration in production and exits with a list of problems rather
+  than running with missing, short, placeholder or reused secrets
+  (`src/lib/security/secrets.ts`). `TL_FINANCE_ALLOW_INSECURE_SECRETS=true`
+  exists for local development only. Secrets no longer fall back to another
+  secret or to a built-in default; recovery codes are keyed from
+  `TOTP_ENCRYPTION_KEY`.
+- **Instance administrator.** In production only the account matching
+  `INSTANCE_ADMIN_EMAIL` becomes administrator; the "first user wins" rule now
+  applies outside production only. Destructive administrator actions (database
+  reset, user and role changes, password and two-factor resets, platform
+  backup, household membership, tier changes) require a sign-in within the last
+  15 minutes.
+- **Household membership by invitation.** Adding a member no longer attaches an
+  existing account to a household directly. It creates a `HouseholdInvitation`
+  that the invited person, with a verified email, accepts or declines from
+  Settings or onboarding. Only the owner can invite an administrator.
+  Invitations expire, can be revoked, and are rate-limited and audited.
+- **Client address behind proxies.** The client IP used for rate limiting and
+  audit hashing is taken from `X-Forwarded-For` counting `TRUSTED_PROXY_HOPS`
+  entries from the right, so a client-supplied header can no longer pick its
+  own rate-limit bucket.
+- **Sign-in and lockout.** Failed attempts are counted atomically in the
+  database and decay after 24 hours; an attacker can no longer lock a victim
+  out of a device the victim has already used; unknown and known accounts do
+  the same password work; passwords are capped at bcrypt's 72 bytes instead of
+  being silently truncated.
+- **Two-factor.** TOTP challenges, time steps and recovery codes are claimed
+  atomically (no replay under concurrency), enrolment requires the current
+  password, enrol/activate/disable are rate-limited and audited, stored secrets
+  are bound to their user, and changing two-factor state revokes other
+  sessions.
+- **Email flows.** Password-reset and verification tokens are claimed
+  atomically. Request endpoints answer identically and immediately whether or
+  not the address exists (mail is sent after the response), signup with
+  verification enabled returns the same response for new and existing
+  addresses, and each address has its own request budget.
+- **Request limits.** JSON bodies are capped (256 KB by default, larger only
+  where an upload needs it) and rejected with 413. Statement imports are
+  bounded in file size, row count, PDF pages and text length, the PDF parsers'
+  regular expressions are bounded, and import endpoints are rate-limited.
+  Household and user import payloads have array limits.
+- **CSRF.** Six `DELETE` handlers that relied on the cookie's `SameSite`
+  attribute alone now check the request origin, and
+  `scripts/check-api-security.mjs` verifies every unsafe handler individually
+  instead of once per file.
+- **Content Security Policy.** Scripts are allowed by per-request nonce with
+  `'strict-dynamic'` (`src/proxy.ts`) instead of `'unsafe-inline'`. API
+  responses carry `default-src 'none'` and `Cache-Control: no-store`.
+- **Platform backups are encrypted before upload.** Snapshots are compressed
+  and sealed with AES-256-GCM under `PLATFORM_BACKUP_ENCRYPTION_KEY`
+  (`.json.enc`), and now include two-factor state, recovery codes, known
+  devices, invitations and all Optimize tables, so a restore no longer
+  silently drops them. The restore script decrypts, validates and restores
+  every table.
+- **Smaller items.** `/api/health` no longer reports the version; audit CSV
+  export neutralises spreadsheet formulas; member updates are scoped to the
+  household in the write itself; database reset also clears Optimize data,
+  invitations and pending two-factor challenges.
+
+### Added
+
+- **De-risk glide path on wealth plans (#70).** Saved plans and ad-hoc
+  projection and drawdown requests accept an optional schedule that lowers the
+  real return assumption from a start age and rate to an end age and rate,
+  linearly or in steps. Drawdown switches to month-by-month simulation while a
+  schedule is active so fixed-horizon and fixed-expense results stay
+  consistent with it.
+
 ### Changed
 
-- **Sprint 1: paid plans off the surface, real-terms toggle (v0.10.0).**
+- **Dependencies brought current.** Next.js 16.5, React 19.3, Prisma 7.10,
+  Zod 4.6, Vitest 5.1, nodemailer 10.6, Tailwind 4.3 and the rest of the tree;
+  Node 26.14.0 and npm 12.2.3 in the image and CI; PostgreSQL 16.16. TypeScript
+  stays on 6.0 and ESLint on 9 because `eslint-config-next` does not yet accept
+  the next majors, and Prisma stays on the stable 7 line (8 is a release
+  candidate). `npm audit` reports no known vulnerabilities, and the
+  `.trivyignore` exception for CVE-2026-12151 is removed because the base image
+  now ships the fix. This replaces the open Dependabot pull requests.
+- **CI.** Workflow expressions are passed to scripts through `env` rather than
+  interpolated into shell.
+
+- **Sprint 1: paid plans off the surface, real-terms toggle.**
   Every household is now served the Optimize tier regardless of its stored
   entitlement (`resolveEffectiveTier` in `capabilities.ts`, the single call
   site is `requireAuthenticatedContext`): no more locked Analyze/Optimize

@@ -1,6 +1,6 @@
 import { isValidAccountReference, maskAccountReference } from "@/lib/accounts/reference";
 import { money } from "@/lib/money/decimal";
-import { extractPdfText, looksLikePdf } from "@/lib/statements/pdf";
+import { extractPdfText, looksLikePdf, MAX_PDF_ROW_LENGTH, quoteRow } from "@/lib/statements/pdf";
 import { cleanText, normalizeAmount, normalizeCurrency, normalizeDate } from "@/lib/statements/parsers/shared";
 import type {
   NormalizedStatement,
@@ -122,9 +122,11 @@ export function parseInvestecCcmText(text: string): InvestecParsedStatement {
   const segments = rowsText ? rowsText.split(ROW_SPLIT).map((segment) => segment.trim()).filter(Boolean) : [];
   segments.forEach((segment, index) => {
     const rowNumber = index + 1;
-    const match = ROW_PATTERN.exec(segment);
+    // The row pattern backtracks on long digit runs, so it only ever sees a
+    // bounded segment; a real statement row is far shorter than the cap.
+    const match = segment.length <= MAX_PDF_ROW_LENGTH ? ROW_PATTERN.exec(segment) : null;
     if (!match) {
-      warnings.push({ code: "ambiguous_row", message: `Could not read transaction row: "${segment}". Row skipped.`, rowNumber });
+      warnings.push({ code: "ambiguous_row", message: `Could not read transaction row: "${quoteRow(segment)}". Row skipped.`, rowNumber });
       return;
     }
     const [, postedRaw, valueRaw, descriptionRaw, amountRaw, balanceRaw, balanceSuffix] = match;

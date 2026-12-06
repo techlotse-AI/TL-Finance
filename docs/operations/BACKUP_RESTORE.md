@@ -2,7 +2,8 @@
 
 ## Scheduled backups
 
-Configure S3 variables and a random `SCHEDULED_BACKUP_TOKEN`, then start:
+Configure the S3 variables, `PLATFORM_BACKUP_ENCRYPTION_KEY` and a random
+`SCHEDULED_BACKUP_TOKEN`, then start:
 
 ```bash
 docker compose --profile scheduled-backups up -d
@@ -18,21 +19,26 @@ image for the scheduler; local source builds additionally require
 ## Restore rehearsal
 
 Restores are intentionally offline and destructive. Stop application traffic,
-download and verify a platform JSON backup, then run the version-matched
-migrator image. This example mounts the host `/secure/restore` directory
-read-only and restores `/restore/platform-backup.json`:
+download an encrypted platform backup (`.json.enc`), then run the
+version-matched migrator image with the same `PLATFORM_BACKUP_ENCRYPTION_KEY`
+that sealed it (Compose passes it to the `migrate` service). This example
+mounts the host `/secure/restore` directory read-only and restores
+`/restore/platform-backup.json.enc`:
 
 ```bash
 docker compose stop app backup-scheduler
 docker compose run --rm \
   -e TL_FINANCE_RESTORE_CONFIRMATION='RESTORE PLATFORM DATABASE' \
   -v /secure/restore:/restore:ro \
-  migrate node scripts/restore-platform-backup.mjs /restore/platform-backup.json
+  migrate node scripts/restore-platform-backup.mjs /restore/platform-backup.json.enc
 docker compose up -d
 ```
 
-The restore validates the backup format, replaces platform data in one database
-transaction, and revokes all previous sessions. Start the application, sign in,
+The restore refuses a file that does not decrypt (wrong key or modified
+file), validates the backup format (version 2; backups from releases before
+v0.9.6 are not supported), replaces platform data in one database
+transaction, and revokes all previous sessions. Two-factor enrolment and
+recovery codes are restored, so `TOTP_ENCRYPTION_KEY` must also be unchanged. Start the application, sign in,
 and verify households, Analyze counts, tiers, audit history, and a fresh backup.
 
 Rehearse restore at least quarterly and before major upgrades. Never test a

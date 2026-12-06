@@ -58,7 +58,7 @@ const id = z.string().min(1).max(64);
 const recurrence = z.enum(["ONCE", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "CUSTOM_MONTHS"]);
 const dated = z.object({
   recurrence,
-  selectedMonths: z.array(z.number().int().min(1).max(12)),
+  selectedMonths: z.array(z.number().int().min(1).max(12)).max(12),
   startDate: z.coerce.date(),
   endDate: z.coerce.date().nullable(),
 });
@@ -74,36 +74,36 @@ export const householdImportSchema = z.object({
   format: z.literal("tl-finance-household"),
   version: z.literal(1),
   household: z.object({ name: nameSchema, baseCurrency: currencySchema, countryProfile: z.enum(["generic", "swiss", "za"]) }),
-  categoryGroups: z.array(z.object({ id, name: nameSchema, sortOrder: z.number().int() }).passthrough()),
+  categoryGroups: z.array(z.object({ id, name: nameSchema, sortOrder: z.number().int() }).passthrough()).max(200),
   categories: z.array(z.object({
     id, groupId: id, name: nameSchema,
     kind: z.enum(["INCOME", "EXPENSE", "SAVING", "INVESTMENT", "RETIREMENT"]),
     essential: z.boolean(), sortOrder: z.number().int(),
-  }).passthrough()),
+  }).passthrough()).max(2000),
   accounts: z.array(z.object({
     id, name: nameSchema,
     type: z.enum(["PERSONAL", "SAVINGS", "INVESTMENT", "RETIREMENT", "CREDIT_CARD", "CASH", "OTHER"]),
     institution: z.string().nullable(), maskedReference: z.string().nullable(),
-  }).passthrough()),
-  accountPockets: z.array(z.object({ id, accountId: id, name: nameSchema, currency: currencySchema }).passthrough()),
+  }).passthrough()).max(500),
+  accountPockets: z.array(z.object({ id, accountId: id, name: nameSchema, currency: currencySchema }).passthrough()).max(2000),
   incomeSources: z.array(dated.extend({
     id, name: nameSchema, categoryId: id, amount: positiveMoneySchema, currency: currencySchema,
-    allocations: z.array(allocation).min(1),
-  }).passthrough()),
+    allocations: z.array(allocation).min(1).max(50),
+  }).passthrough()).max(1000),
   plannedTransfers: z.array(dated.extend({
     id, name: nameSchema, fromAccountPocketId: id, toAccountPocketId: id,
     amount: positiveMoneySchema, currency: currencySchema,
-  }).passthrough()),
+  }).passthrough()).max(2000),
   budgetItems: z.array(dated.extend({
     id, name: nameSchema, categoryId: id,
     kind: z.enum(["EXPENSE", "SAVING", "INVESTMENT", "RETIREMENT"]),
     amount: positiveMoneySchema, currency: currencySchema,
     paidFromAccountPocketId: id.nullable(), paidToAccountPocketId: id.nullable(), essential: z.boolean(),
-  }).passthrough()),
+  }).passthrough()).max(5000),
   exchangeRates: z.array(z.object({
     fromCurrency: currencySchema, toCurrency: currencySchema, rate: positiveMoneySchema,
     asOf: z.coerce.date(), source: z.string().min(1), staleAfter: z.coerce.date(),
-  }).passthrough()).default([]),
+  }).passthrough()).max(5000).default([]),
 });
 
 export type HouseholdImport = z.infer<typeof householdImportSchema>;

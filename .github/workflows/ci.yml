@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16.14-alpine
+        image: postgres:16.16-alpine
         env:
           POSTGRES_DB: tlfinance
           POSTGRES_USER: tlfinance
@@ -45,14 +45,15 @@ jobs:
     env:
       DATABASE_URL: postgresql://tlfinance:tlfinance@localhost:5432/tlfinance?schema=public
       AUDIT_IP_HASH_SECRET: ci-audit-secret-at-least-32-characters
+      TOTP_ENCRYPTION_KEY: ci-totp-encryption-key-at-least-32-characters
       NEXT_PUBLIC_APP_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.8.2
+          node-version: 26.14.0
           cache: npm
-      - run: npm install --global npm@11.19.0
+      - run: npm install --global npm@12.2.3
       - run: node --version && npm --version
       - run: npm ci
       - run: npm run version:check
@@ -185,9 +186,9 @@ jobs:
       MIGRATOR_IMAGE_NAME: techlotse/tl-finance-migrator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.8.2
+          node-version: 26.14.0
 
       - id: meta
         name: Resolve publish channel and image tags
@@ -225,20 +226,25 @@ jobs:
             echo "tags=nightly ${short_sha}" >> "${GITHUB_OUTPUT}"
           fi
 
+      # Step outputs and secrets reach the shell through `env`, never through
+      # `${{ }}` inside a script: an interpolated value is pasted into the
+      # script text before bash parses it.
       - name: Build candidate images
+        env:
+          IMAGE_VERSION: "${{ steps.meta.outputs.version }}"
         shell: bash
         run: |
           docker build \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" \
+            --label "org.opencontainers.image.version=${IMAGE_VERSION}" \
             --tag "${IMAGE_NAME}:release-candidate" \
             .
           docker build \
             --target migrator \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" \
+            --label "org.opencontainers.image.version=${IMAGE_VERSION}" \
             --tag "${MIGRATOR_IMAGE_NAME}:release-candidate" \
             .
 
@@ -332,18 +338,25 @@ jobs:
           done
       - name: Block publish on Critical vulnerabilities
         if: steps.vulnerabilities.outputs.critical_count != '0'
+        env:
+          CRITICAL_COUNT: "${{ steps.vulnerabilities.outputs.critical_count }}"
         shell: bash
         run: |
-          echo "Container publishing blocked: ${{ steps.vulnerabilities.outputs.critical_count }} Critical vulnerabilities found." >&2
+          echo "Container publishing blocked: ${CRITICAL_COUNT} Critical vulnerabilities found." >&2
           exit 1
 
       - name: Sign in to Docker Hub
+        env:
+          DOCKERHUB_USER: "${{ secrets.DOCKERHUB_USER }}"
+          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"
         shell: bash
-        run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login --username "${{ secrets.DOCKERHUB_USER }}" --password-stdin
+        run: printf '%s' "${DOCKERHUB_TOKEN}" | docker login --username "${DOCKERHUB_USER}" --password-stdin
       - name: Tag and push images
+        env:
+          IMAGE_TAGS: "${{ steps.meta.outputs.tags }}"
         shell: bash
         run: |
-          for tag in ${{ steps.meta.outputs.tags }}; do
+          for tag in ${IMAGE_TAGS}; do
             echo "Publishing ${IMAGE_NAME}:${tag} and ${MIGRATOR_IMAGE_NAME}:${tag}"
             docker tag "${IMAGE_NAME}:release-candidate" "${IMAGE_NAME}:${tag}"
             docker tag "${MIGRATOR_IMAGE_NAME}:release-candidate" "${MIGRATOR_IMAGE_NAME}:${tag}"

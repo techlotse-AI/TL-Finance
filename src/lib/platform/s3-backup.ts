@@ -1,6 +1,9 @@
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { ApiError } from "@/lib/api/errors";
+import { optionalSecret } from "@/lib/security/secrets";
+
+import { sealPlatformBackup } from "../../../scripts/lib/platform-backup-envelope.mjs";
 
 interface S3BackupConfiguration {
   endpoint?: string;
@@ -12,6 +15,7 @@ interface S3BackupConfiguration {
   forcePathStyle: boolean;
   serverSideEncryption?: "AES256" | "aws:kms";
   kmsKeyId?: string;
+  encryptionKey: string;
 }
 
 export function s3BackupStatus() {
@@ -29,13 +33,14 @@ export function s3BackupStatus() {
     forcePathStyle: process.env.S3_BACKUP_FORCE_PATH_STYLE === "true",
     serverSideEncryption: process.env.S3_BACKUP_SERVER_SIDE_ENCRYPTION || "AES256",
     kmsKeyIdConfigured: Boolean(process.env.S3_BACKUP_KMS_KEY_ID),
+    clientSideEncryptionConfigured: optionalSecret("PLATFORM_BACKUP_ENCRYPTION_KEY") !== null,
   };
 }
 
 export async function uploadPlatformBackup(snapshot: unknown) {
   const config = requireS3BackupConfiguration();
   const timestamp = new Date().toISOString().replaceAll(":", "-");
-  const key = `${config.prefix.replace(/^\/+|\/+$/g, "")}/platform-${timestamp}.json`;
+  const key = `${config.prefix.replace(/^\/+|\/+$/g, "")}/platform-${timestamp}.json.enc`;
   const client = new S3Client({
     endpoint: config.endpoint,
     region: config.region,
@@ -45,12 +50,13 @@ export async function uploadPlatformBackup(snapshot: unknown) {
       secretAccessKey: config.secretAccessKey,
     },
   });
-  const body = JSON.stringify(snapshot);
+  // Sealed before it leaves the process: the bucket only ever holds ciphertext.
+  const body = sealPlatformBackup(snapshot, config.encryptionKey);
   await client.send(new PutObjectCommand({
     Bucket: config.bucket,
     Key: key,
     Body: body,
-    ContentType: "application/json",
+    ContentType: "application/octet-stream",
     ...(config.serverSideEncryption ? {
       ServerSideEncryption: config.serverSideEncryption,
       ...(config.kmsKeyId ? { SSEKMSKeyId: config.kmsKeyId } : {}),
@@ -63,6 +69,10 @@ function requireS3BackupConfiguration(): S3BackupConfiguration {
   const status = s3BackupStatus();
   if (!status.configured) {
     throw new ApiError(503, "s3_backup_not_configured", "S3-compatible platform backup storage is not configured.");
+  }
+  const encryptionKey = optionalSecret("PLATFORM_BACKUP_ENCRYPTION_KEY");
+  if (!encryptionKey) {
+    throw new ApiError(503, "s3_backup_invalid_configuration", "Platform backups require PLATFORM_BACKUP_ENCRYPTION_KEY (at least 32 random characters).");
   }
   const encryption = process.env.S3_BACKUP_SERVER_SIDE_ENCRYPTION || "AES256";
   if (encryption !== "AES256" && encryption !== "aws:kms" && encryption !== "none") {
@@ -81,5 +91,6 @@ function requireS3BackupConfiguration(): S3BackupConfiguration {
     forcePathStyle: process.env.S3_BACKUP_FORCE_PATH_STYLE === "true",
     serverSideEncryption: encryption === "none" ? undefined : encryption,
     kmsKeyId: process.env.S3_BACKUP_KMS_KEY_ID || undefined,
+    encryptionKey,
   };
 }

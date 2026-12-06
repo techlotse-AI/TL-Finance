@@ -4,12 +4,59 @@ import { z } from "zod";
 import { apiErrorResponse, ApiError } from "@/lib/api/errors";
 import { assertTrustedOrigin } from "@/lib/auth/origin";
 
+/** Default cap for JSON request bodies. Upload routes pass a larger limit. */
+export const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
+
+/**
+ * Reads the request body with a hard byte cap. The declared Content-Length is
+ * rejected up front and the stream is counted as it arrives, so an oversized
+ * (or lying, or chunked) body is never buffered whole before validation.
+ */
+export async function readBodyText(request: Request, maxBytes: number = DEFAULT_MAX_BODY_BYTES): Promise<string> {
+  const tooLarge = () => new ApiError(413, "payload_too_large", "The request body is too large.");
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Parses a size-capped JSON body against a schema, without an origin check. */
+export async function parseJsonBody<T extends z.ZodTypeAny>(
+  request: Request,
+  schema: T,
+  options: { maxBytes?: number } = {},
+): Promise<z.infer<T>> {
+  const text = await readBodyText(request, options.maxBytes);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "invalid_json", "The request body is not valid JSON.");
+  }
+  return schema.parse(parsed);
+}
+
 export async function readJson<T extends z.ZodTypeAny>(
   request: Request,
   schema: T,
+  options: { maxBytes?: number } = {},
 ): Promise<z.infer<T>> {
   assertTrustedOrigin(request);
-  return schema.parse(await request.json());
+  return parseJsonBody(request, schema, options);
 }
 
 export function routeError(error: unknown): Response {

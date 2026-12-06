@@ -4,7 +4,7 @@ The authoritative schema is `prisma/schema.prisma`.
 
 ## Identity and tenancy
 
-- `User`, `Session`, `Household`, `HouseholdMember`
+- `User`, `Session`, `Household`, `HouseholdMember`, `HouseholdInvitation`
 - `EmailVerificationToken`, `PasswordResetToken`
 - `RateLimitBucket`
 - `TierEntitlement`, `AuditEvent`

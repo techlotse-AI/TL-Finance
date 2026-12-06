@@ -341,20 +341,12 @@ export function CategoryCreateForm({ groups }: { groups: Array<{ id: string; nam
 }
 
 export function MemberAddForm() {
-  return <ApiCreateForm endpoint="/api/members" title="Add existing user" buildBody={(d) => ({
+  return <ApiCreateForm endpoint="/api/members" title="Invite a member" buildBody={(d) => ({
     email: d.get("email"), role: d.get("role"),
   })}>
+    <p className="text-sm text-subdued">The person joins only after accepting the invitation from their own TL Finance account (Settings, or the setup page after sign-up). Inviting an admin requires the owner.</p>
     <input className={input} name="email" placeholder="member@example.com" required type="email" />
     <select className={input} name="role"><option value="member">member</option><option value="admin">admin</option></select>
-  </ApiCreateForm>;
-}
-
-export function TierAssignForm({ households }: { households: Array<{ id: string; name: string }> }) {
-  return <ApiCreateForm endpoint="/api/admin/tiers" title="Assign household tier" buildBody={(d) => ({
-    householdId: d.get("householdId"), tier: d.get("tier"), active: true,
-  })}>
-    <select className={input} name="householdId">{households.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select>
-    <select className={input} name="tier"><option value="budget">budget</option><option value="analyze">analyze</option><option value="optimize">optimize</option></select>
   </ApiCreateForm>;
 }
 

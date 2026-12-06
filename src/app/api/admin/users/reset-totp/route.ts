@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api/errors";
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { requireInstanceAdminSession } from "@/lib/auth/context";
 import { requestIp } from "@/lib/auth/request";
 import { prisma } from "@/lib/db/prisma";
 import { adminUserTotpResetSchema } from "@/lib/platform/schemas";
@@ -14,10 +14,7 @@ import { adminUserTotpResetSchema } from "@/lib/platform/schemas";
  */
 export async function POST(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) {
-      throw new ApiError(403, "forbidden", "Instance administrator access is required.");
-    }
+    const session = await requireInstanceAdminSession({ recentAuthentication: true });
     const input = await readJson(request, adminUserTotpResetSchema);
 
     const user = await prisma.$transaction(async (transaction) => {

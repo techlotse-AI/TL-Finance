@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 
 import { apiErrorResponse, ApiError } from "@/lib/api/errors";
+import { parseJsonBody } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { shouldAssignInstanceAdmin } from "@/lib/auth/admin-bootstrap";
 import { assertTrustedOrigin } from "@/lib/auth/origin";
@@ -20,12 +22,14 @@ import {
 import { prisma } from "@/lib/db/prisma";
 import { mailConfigured, sendAccountMail } from "@/lib/mail/smtp";
 
+const PENDING_VERIFICATION_RESPONSE = { verificationRequired: true, verificationDelivered: true };
+
 export async function POST(request: Request) {
   try {
     assertTrustedOrigin(request);
     const ipAddress = requestIp(request);
     await enforceRateLimit(`signup:${ipAddress ?? "unknown"}`, 5, 15 * 60 * 1000);
-    const input = signUpSchema.parse(await request.json());
+    const input = await parseJsonBody(request, signUpSchema);
     const verificationRequired = process.env.EMAIL_VERIFICATION_REQUIRED === "true";
     if (verificationRequired && !mailConfigured()) {
       throw new ApiError(503, "mail_not_configured", "Email verification is required but mail delivery is not configured.");
@@ -79,25 +83,34 @@ export async function POST(request: Request) {
       return createdUser;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
-    let verificationDelivered = true;
     if (verificationRequired) {
-      try {
-        await sendAccountMail({
-          to: user.email,
-          subject: "Verify your TL Finance email",
-          text: `Verify your email address: ${publicAppUrl(`/verify-email/${verificationToken}`)}\n\nThis link expires in 24 hours.`,
-        });
-      } catch {
-        verificationDelivered = false;
-        console.error("Email verification delivery failed after signup.");
-      }
-    } else {
-      const cookieStore = await cookies();
-      cookieStore.set(SESSION_COOKIE_NAME, token, sessionCookieOptions);
+      // Delivery runs after the response so that a new address and an already
+      // registered one are answered identically (see the conflict branch).
+      after(async () => {
+        try {
+          await sendAccountMail({
+            to: user.email,
+            subject: "Verify your TL Finance email",
+            text: `Verify your email address: ${publicAppUrl(`/verify-email/${verificationToken}`)}\n\nThis link expires in 24 hours.`,
+          });
+        } catch {
+          console.error("Email verification delivery failed after signup.");
+        }
+      });
+      return Response.json(PENDING_VERIFICATION_RESPONSE, { status: 201 });
     }
-    return Response.json({ user, verificationRequired, verificationDelivered }, { status: 201 });
+
+    const cookieStore = await cookies();
+    cookieStore.set(SESSION_COOKIE_NAME, token, sessionCookieOptions);
+    return Response.json({ user, verificationRequired: false, verificationDelivered: true }, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      // With email verification on, an existing address gets the same reply
+      // as a new one: the caller cannot tell which emails are registered. The
+      // real owner is not mailed, so signup cannot be used to spam them.
+      if (process.env.EMAIL_VERIFICATION_REQUIRED === "true") {
+        return Response.json(PENDING_VERIFICATION_RESPONSE, { status: 201 });
+      }
       return apiErrorResponse(new ApiError(409, "email_unavailable", "Email is unavailable."));
     }
 

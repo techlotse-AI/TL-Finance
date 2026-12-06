@@ -1,6 +1,7 @@
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { enforceRateLimit } from "@/lib/auth/rate-limit";
 import { requestIp } from "@/lib/auth/request";
 import { userBackupSchema } from "@/lib/backups/user-backup";
 import { prisma } from "@/lib/db/prisma";
@@ -9,7 +10,8 @@ import { importHousehold } from "@/lib/households/import";
 export async function POST(request: Request) {
   try {
     const session = await requireAuthenticatedSession();
-    const input = await readJson(request, userBackupSchema);
+    await enforceRateLimit(`user-backup-import:${session.userId}`, 10, 60 * 60 * 1000, session.userId);
+    const input = await readJson(request, userBackupSchema, { maxBytes: 8 * 1024 * 1024 });
     const imported = await prisma.$transaction(async (transaction) => {
       const householdIds: string[] = [];
       await transaction.user.update({

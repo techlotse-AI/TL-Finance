@@ -74,11 +74,22 @@ for (const name of [
   "AUDIT_IP_HASH_SECRET",
   "RATE_LIMIT_HASH_SECRET",
   "SCHEDULED_BACKUP_TOKEN",
+  "TOTP_ENCRYPTION_KEY",
+  "INSTANCE_ADMIN_EMAIL",
   "POSTGRES_PASSWORD",
   "TL_FINANCE_VERSION",
 ]) {
   assert(cloudSource.includes(`\${${name}:?`), `Cloud Compose must require ${name}.`);
 }
+
+assert(
+  cloud.services.app.environment?.TL_FINANCE_ALLOW_INSECURE_SECRETS === "false",
+  "Cloud application must not accept placeholder secrets by default.",
+);
+assert(
+  "PLATFORM_BACKUP_ENCRYPTION_KEY" in (cloud.services.app.environment ?? {}),
+  "Cloud application must receive PLATFORM_BACKUP_ENCRYPTION_KEY.",
+);
 
 assert(development.services.app.build, "Development app service must build from source.");
 assert(development.services.migrate.build?.target === "migrator", "Development migrator must build its target.");

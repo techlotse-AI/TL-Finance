@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 
 import { AppShell } from "@/components/app-shell";
 
@@ -12,7 +13,10 @@ export const metadata: Metadata = {
   description: "Privacy-focused household finance planning.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Every page is rendered per request: the Content-Security-Policy nonce set
+  // in `src/proxy.ts` can only be applied to scripts at request time.
+  await connection();
   return (
     <html lang="en">
       <body>

@@ -12,7 +12,7 @@
 # digest-pinned. CI injects org.opencontainers.image.{revision,source,version}
 # at publish; the static identity labels below cover locally built images.
 
-FROM node:26.8.2-alpine AS base
+FROM node:26.14.0-alpine AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 LABEL org.opencontainers.image.title="TL Finance" \
@@ -25,7 +25,7 @@ RUN apk upgrade --no-cache
 FROM base AS dependencies
 COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm \
-    npm install --global npm@11.19.0 \
+    npm install --global npm@12.2.3 \
     && npm ci --no-audit --no-fund --prefer-offline
 
 # --- Build the application ---
@@ -44,11 +44,12 @@ ENV NODE_ENV=production
 ENV HOME=/tmp
 COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm \
-    npm install --global npm@11.19.0 \
+    npm install --global npm@12.2.3 \
     && npm ci --omit=dev --no-audit --no-fund --prefer-offline
 COPY prisma ./prisma
 COPY prisma.config.ts ./
 COPY scripts/restore-platform-backup.mjs ./scripts/restore-platform-backup.mjs
+COPY scripts/lib ./scripts/lib
 # npm/npx are build-time only here — the CMD calls the prisma binary directly,
 # so drop the bundled package managers (npm, corepack, yarn) and their vendored
 # dependencies (node-tar & co.) from the shipped layers; they only feed CVE

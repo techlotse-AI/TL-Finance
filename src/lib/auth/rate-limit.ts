@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { ApiError } from "@/lib/api/errors";
+import { requireSecret } from "@/lib/security/secrets";
 import { prisma } from "@/lib/db/prisma";
 
 export async function enforceRateLimit(
@@ -9,10 +10,9 @@ export async function enforceRateLimit(
   windowMs: number,
   userId?: string,
 ): Promise<void> {
-  const secret = process.env.RATE_LIMIT_HASH_SECRET ?? process.env.AUDIT_IP_HASH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error("RATE_LIMIT_HASH_SECRET or AUDIT_IP_HASH_SECRET must be at least 32 characters.");
-  }
+  const secret = process.env.RATE_LIMIT_HASH_SECRET
+    ? requireSecret("RATE_LIMIT_HASH_SECRET")
+    : requireSecret("AUDIT_IP_HASH_SECRET");
   const separator = identifier.indexOf(":");
   const scope = separator === -1 ? identifier : identifier.slice(0, separator);
   const keyHash = createHmac("sha256", secret).update(identifier).digest("hex");

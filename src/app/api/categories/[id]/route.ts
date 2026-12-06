@@ -3,6 +3,7 @@ import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { assertRole } from "@/lib/auth/authorize";
 import { requireAuthenticatedContext } from "@/lib/auth/context";
+import { assertTrustedOrigin } from "@/lib/auth/origin";
 import { requestIp } from "@/lib/auth/request";
 import { toDbCategoryKind } from "@/lib/budget/db-mapping";
 import { requireOwnedCategoryGroup } from "@/lib/budget/ownership";
@@ -36,6 +37,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    assertTrustedOrigin(request);
     const context = await requireAuthenticatedContext("budget.write");
     assertRole(context.role, "admin");
     const { id } = await params;

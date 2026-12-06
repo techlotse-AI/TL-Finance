@@ -25,7 +25,13 @@ export async function POST(request: Request) {
     const passwordHash = await hashPassword(input.password);
     await prisma.$transaction(async (transaction) => {
       await transaction.user.update({ where: { id: record.userId }, data: { passwordHash, failedLoginCount: 0, lockedUntil: null } });
-      await transaction.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } });
+      // Claim the token conditionally (single use even under concurrency) and
+      // retire every other outstanding reset link for the account.
+      const claimed = await transaction.passwordResetToken.updateMany({ where: { id: record.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (claimed.count !== 1) throw new ApiError(400, "invalid_token", "This password-reset link is invalid or expired.");
+      await transaction.passwordResetToken.deleteMany({ where: { userId: record.userId, usedAt: null } });
+      // A pending second-factor challenge was issued for the old password.
+      await transaction.totpChallenge.deleteMany({ where: { userId: record.userId } });
       await transaction.session.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: new Date() } });
       await writeAuditEvent(transaction, { userId: record.userId, action: "auth.password_reset.complete", resourceType: "User", resourceId: record.userId, ipAddress: requestIp(request) });
     });

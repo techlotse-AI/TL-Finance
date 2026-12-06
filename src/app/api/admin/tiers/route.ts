@@ -1,15 +1,14 @@
 import { ApiError } from "@/lib/api/errors";
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { requireInstanceAdminSession } from "@/lib/auth/context";
 import { requestIp } from "@/lib/auth/request";
 import { prisma } from "@/lib/db/prisma";
 import { tierAssignmentSchema } from "@/lib/households/schemas";
 
 export async function GET() {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    await requireInstanceAdminSession();
     return json(await prisma.household.findMany({
       where: { active: true },
       select: { id: true, name: true, baseCurrency: true, entitlement: true },
@@ -20,8 +19,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    const session = await requireInstanceAdminSession({ recentAuthentication: true });
     const input = await readJson(request, tierAssignmentSchema);
     const household = await prisma.household.findFirst({ where: { id: input.householdId, active: true }, select: { id: true } });
     if (!household) throw new ApiError(404, "not_found", "Household was not found.");

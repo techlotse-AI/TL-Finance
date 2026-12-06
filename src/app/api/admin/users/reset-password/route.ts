@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api/errors";
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { requireAuthenticatedSession } from "@/lib/auth/context";
+import { requireInstanceAdminSession } from "@/lib/auth/context";
 import { hashPassword } from "@/lib/auth/password";
 import { requestIp } from "@/lib/auth/request";
 import { prisma } from "@/lib/db/prisma";
@@ -15,8 +15,7 @@ import { adminPasswordResetSchema } from "@/lib/platform/schemas";
  */
 export async function POST(request: Request) {
   try {
-    const session = await requireAuthenticatedSession();
-    if (!session.instanceAdmin) throw new ApiError(403, "forbidden", "Instance administrator access is required.");
+    const session = await requireInstanceAdminSession({ recentAuthentication: true });
     const input = await readJson(request, adminPasswordResetSchema);
     const passwordHash = await hashPassword(input.newPassword);
 
@@ -36,6 +35,8 @@ export async function POST(request: Request) {
           where: { id: { in: userIds } },
           data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
         });
+        // A pending second-factor challenge belongs to the old password.
+        await transaction.totpChallenge.deleteMany({ where: { userId: { in: userIds } } });
         await transaction.session.updateMany({
           where: { userId: { in: userIds }, revokedAt: null },
           data: { revokedAt: new Date() },

@@ -8,12 +8,17 @@ import { statementPreviewSchema } from "@/lib/analysis/schemas";
 import { buildAccountSuggestion } from "@/lib/analysis/account-suggestion";
 import { prisma } from "@/lib/db/prisma";
 import { UnsupportedStatementError, unsupportedStatementMessage } from "@/lib/statements/errors";
-import { previewStatement } from "@/lib/statements/preview";
+import { previewStatement, StatementTooLargeError } from "@/lib/statements/preview";
+import { enforceRateLimit } from "@/lib/auth/rate-limit";
+
+/** JSON envelope around a base64 statement of at most MAX_STATEMENT_BYTES. */
+const STATEMENT_UPLOAD_MAX_BYTES = 9 * 1024 * 1024;
 
 export async function POST(request: Request) {
   try {
     const context = await requireAuthenticatedContext("analysis.write");
-    const input = await readJson(request, statementPreviewSchema);
+    await enforceRateLimit(`statement-import:${context.userId}`, 60, 60 * 60 * 1000, context.userId);
+    const input = await readJson(request, statementPreviewSchema, { maxBytes: STATEMENT_UPLOAD_MAX_BYTES });
     let preview;
     try {
       preview = await previewStatement({
@@ -22,6 +27,9 @@ export async function POST(request: Request) {
         contentType: input.contentType,
       });
     } catch (error) {
+      if (error instanceof StatementTooLargeError) {
+        throw new ApiError(413, "statement_too_large", error.message);
+      }
       if (error instanceof UnsupportedStatementError) {
         throw new ApiError(422, "unsupported_statement", unsupportedStatementMessage(error));
       }

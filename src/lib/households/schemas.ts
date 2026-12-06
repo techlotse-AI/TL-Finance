@@ -17,6 +17,10 @@ export const addMemberSchema = z.object({
   role: z.enum(["admin", "member"]).default("member"),
 });
 
+export const invitationResponseSchema = z.object({
+  action: z.enum(["accept", "decline"]),
+});
+
 export const updateMemberSchema = z.object({
   role: z.enum(["admin", "member"]).optional(),
   active: z.boolean().optional(),

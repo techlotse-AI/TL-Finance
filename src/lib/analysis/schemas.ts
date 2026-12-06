@@ -9,7 +9,8 @@ const cuid = z.string().trim().min(1).max(64);
 
 export const statementPreviewSchema = z.object({
   filename: z.string().trim().min(1).max(255),
-  contentBase64: z.string().min(1).max(15_000_000),
+  // 6 MB of file content once base64-decoded; see MAX_STATEMENT_BYTES.
+  contentBase64: z.string().min(1).max(8_400_000),
   contentType: z.string().max(120).optional(),
 });
 

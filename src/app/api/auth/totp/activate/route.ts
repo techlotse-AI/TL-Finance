@@ -3,7 +3,9 @@ import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { requireAuthenticatedSession } from "@/lib/auth/context";
 import { generateRecoveryCodes, hashRecoveryCode } from "@/lib/auth/recovery-codes";
+import { enforceRateLimit } from "@/lib/auth/rate-limit";
 import { requestIp } from "@/lib/auth/request";
+import { revokeOtherSessions } from "@/lib/auth/sessions";
 import { decryptSecret } from "@/lib/auth/secret-cipher";
 import { totpActivateSchema } from "@/lib/auth/schemas";
 import { verifyTotp } from "@/lib/auth/totp";
@@ -19,6 +21,7 @@ export async function POST(request: Request) {
   try {
     const session = await requireAuthenticatedSession();
     const input = await readJson(request, totpActivateSchema);
+    await enforceRateLimit(`totp-manage:${session.userId}`, 10, 15 * 60 * 1000, session.userId);
 
     const user = await prisma.user.findUniqueOrThrow({
       where: { id: session.userId },
@@ -31,7 +34,7 @@ export async function POST(request: Request) {
       throw new ApiError(409, "totp_not_enrolled", "Start enrollment first.");
     }
 
-    const secret = decryptSecret(user.totpSecretCiphertext);
+    const secret = decryptSecret(user.totpSecretCiphertext, user.id);
     const matchedStep = verifyTotp(secret, input.code, { now: Math.floor(Date.now() / 1000) });
     if (matchedStep === null) {
       throw new ApiError(400, "totp_code_invalid", "That code is not valid. Check the authenticator app and try again.");
@@ -47,6 +50,8 @@ export async function POST(request: Request) {
       await transaction.totpRecoveryCode.createMany({
         data: recoveryCodes.map((code) => ({ userId: user.id, codeHash: hashRecoveryCode(code) })),
       });
+      // Sessions opened before two-factor was on must not outlive the change.
+      await revokeOtherSessions(transaction, user.id, session.sessionId);
       await writeAuditEvent(transaction, {
         userId: user.id,
         action: "auth.totp.enabled",

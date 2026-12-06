@@ -2,6 +2,7 @@ import { ApiError } from "@/lib/api/errors";
 import { json, readJson, routeError } from "@/lib/api/route";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { requireAuthenticatedContext } from "@/lib/auth/context";
+import { assertTrustedOrigin } from "@/lib/auth/origin";
 import { requestIp } from "@/lib/auth/request";
 import { toDbAllocationMethod, toDbRecurrence } from "@/lib/budget/db-mapping";
 import { reconcileIncomeAllocations } from "@/lib/budget/income-allocations";
@@ -80,6 +81,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    assertTrustedOrigin(request);
     const context = await requireAuthenticatedContext("budget.write");
     const { id } = await params;
     const result = await prisma.$transaction(async (transaction) => {

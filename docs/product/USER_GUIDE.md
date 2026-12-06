@@ -60,9 +60,9 @@ remain linked to the deleted account for historical reporting.
 An Essential budget item identifies required household spending for adherence
 and future emergency-fund calculations. It does not change normalized totals.
 
-Instance administrators use Platform settings for user management, household
-tier assignment, S3-compatible platform backup uploads, audit-log CSV export,
-and the protected platform-database reset. Reset preserves the current
+Instance administrators use Platform settings for user management,
+S3-compatible platform backup uploads, audit-log CSV export, and the
+protected platform-database reset. Reset preserves the current
 administrator, current session, and append-only audit history while removing
 other platform operational and financial data.
 
@@ -139,6 +139,13 @@ store-nothing tools that never change the budget:
    per-line and per-category reconciliation. Amounts in a currency with no stored
    reporting rate are flagged and excluded rather than mixed. Optimize-only;
    nothing is stored.
+7. **Wealth planner.** Saves a shared retirement-plan configuration (current
+   age, retirement age, initial balance, contribution schedule, projection
+   rates, and drawdown settings) and computes both the accumulation and
+   drawdown views from it on demand. Plans can optionally add a de-risk glide
+   path with a start age/rate, end age/rate, and either a linear or step
+   transition; the same schedule is applied in both wealth projection and
+   retirement drawdown.
 
 Accounts can be marked as a **spending** ("daily") account on the Accounts page; the money-flow graph highlights and groups spending accounts so shared accounts line up together. The graph also offers a **Pure budget** view that hides all accounts and transfers, showing income flowing straight to categories and budget items.
 

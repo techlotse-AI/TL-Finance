@@ -22,6 +22,17 @@ export function looksLikePdf(content: Uint8Array): boolean {
   return PDF_MAGIC.every((byte, index) => content[index] === byte);
 }
 
+/** Upper bounds for an uploaded statement PDF; real statements are far below both. */
+export const MAX_PDF_PAGES = 200;
+export const MAX_PDF_TEXT_LENGTH = 1_000_000;
+/** Longest table-row segment a PDF parser will hand to its row pattern. */
+export const MAX_PDF_ROW_LENGTH = 1_000;
+
+/** Shortens an unreadable row for a warning message so warnings stay bounded. */
+export function quoteRow(segment: string): string {
+  return segment.length > 160 ? `${segment.slice(0, 160)}…` : segment;
+}
+
 /** Extracts all pages' text, merged into one string in reading order. */
 export async function extractPdfText(content: Uint8Array): Promise<string> {
   let pdf;
@@ -36,6 +47,12 @@ export async function extractPdfText(content: Uint8Array): Promise<string> {
     }
     throw error;
   }
+  if (pdf.numPages > MAX_PDF_PAGES) {
+    throw new Error(`This PDF has ${pdf.numPages} pages; statements are limited to ${MAX_PDF_PAGES} pages.`);
+  }
   const { text } = await extractText(pdf, { mergePages: true });
+  if (text.length > MAX_PDF_TEXT_LENGTH) {
+    throw new Error("This PDF contains more text than a bank statement plausibly holds and was not imported.");
+  }
   return text;
 }

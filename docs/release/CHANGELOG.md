@@ -1,7 +1,5 @@
 # Changelog
 
-## Unreleased
-
 ## v0.8.8 - 2026-06-26
 
 - Security/CI: documented and suppressed the non-reachable undici WebSocket-client
